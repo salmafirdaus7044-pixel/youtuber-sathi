@@ -1,0 +1,307 @@
+{
+  "entities": {
+    "TeamMember": {
+      "title": "Team Member Profile",
+      "description": "Authenticated team member account and role-based access profile for YouTuber Sathi.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified account email address",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in team chat and tasks",
+          "maxLength": 100
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Profile avatar HTTPS URL",
+          "maxLength": 1024
+        },
+        "role": {
+          "type": "string",
+          "description": "RBAC role: owner, admin, editor, videographer, researcher, member",
+          "maxLength": 32,
+          "pattern": "^(owner|admin|editor|videographer|researcher|member)$"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether member access is currently enabled"
+        },
+        "fcmTokens": {
+          "type": "array",
+          "description": "Device registration tokens for push notifications (managed by owner user only)"
+        },
+        "joinedAt": {
+          "type": "string",
+          "description": "ISO 8601 join timestamp",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 last update timestamp",
+          "maxLength": 64
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "joinedAt", "updatedAt"]
+    },
+    "TeamInvite": {
+      "title": "Team Invitation",
+      "description": "Owner-issued allowlist invite assigning a role to an email before first sign-in.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Normalized lowercase invited email address",
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "description": "Pre-assigned role (never owner)",
+          "maxLength": 32,
+          "pattern": "^(admin|editor|videographer|researcher|member)$"
+        },
+        "invitedBy": {
+          "type": "string",
+          "description": "Owner UID",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "description": "pending, accepted, revoked",
+          "maxLength": 20,
+          "pattern": "^(pending|accepted|revoked)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["email", "role", "invitedBy", "status", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Team Announcement",
+      "description": "Owner or Admin broadcast announcements pinned to the dashboard and chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "priority": { "type": "string", "pattern": "^(normal|important|urgent)$" },
+        "pinned": { "type": "boolean" },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "body", "priority", "pinned", "authorUid", "authorName", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "Team Chat Message",
+      "description": "Real-time group chat message with moderation support.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 64 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderRole": { "type": "string", "maxLength": 32 },
+        "text": { "type": "string", "maxLength": 4000 },
+        "messageType": { "type": "string", "pattern": "^(text|idea_share|poll_ref|task_ref|system)$" },
+        "readBy": { "type": "array", "description": "UIDs that have acknowledged reading the message" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "roomId", "senderUid", "senderName", "text", "messageType", "deleted", "createdAt"]
+    },
+    "TeamPoll": {
+      "title": "Team Poll",
+      "description": "Decision-making poll created by Owner or Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "question": { "type": "string", "maxLength": 300 },
+        "options": { "type": "array", "description": "List of option objects {id, label}" },
+        "votes": { "type": "object", "description": "Map of uid -> optionId" },
+        "status": { "type": "string", "pattern": "^(open|closed)$" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "closesAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "question", "options", "status", "createdBy", "createdAt"]
+    },
+    "TeamDecision": {
+      "title": "Decision Log Entry",
+      "description": "Finalized team decisions tracked by Owner or Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "linkedPollId": { "type": "string", "maxLength": 128 },
+        "decidedBy": { "type": "string", "maxLength": 128 },
+        "decidedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "summary", "decidedBy", "decidedAt"]
+    },
+    "TeamTask": {
+      "title": "Team Task / Schedule Item",
+      "description": "Assigned tasks, shooting schedules, and editing deadlines.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "category": { "type": "string", "pattern": "^(general|shooting|editing|research|publishing)$" },
+        "status": { "type": "string", "pattern": "^(todo|in_progress|in_review|done)$" },
+        "priority": { "type": "string", "pattern": "^(low|medium|high|urgent)$" },
+        "assigneeUid": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "dueAt": { "type": "string", "maxLength": 64 },
+        "locationName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "category", "status", "priority", "assigneeUid", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ContentIdea": {
+      "title": "Shared Content Idea",
+      "description": "Food blogging ideas saved from trends, nearby places, or team brainstorming.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "hook": { "type": "string", "maxLength": 500 },
+        "rationale": { "type": "string", "maxLength": 1500 },
+        "sourceType": { "type": "string", "pattern": "^(trend|place|ai_review|team)$" },
+        "sourceUrl": { "type": "string", "maxLength": 1024 },
+        "sourceTimestamp": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "pattern": "^(pitched|approved|scheduled|filmed|published|archived)$" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "sourceType", "status", "createdBy", "createdAt"]
+    },
+    "SavedLocation": {
+      "title": "Saved Cafe or Restaurant",
+      "description": "Evidence-backed food venue bookmarked for shooting or review.",
+      "type": "object",
+      "properties": {
+        "placeId": { "type": "string", "maxLength": 256 },
+        "name": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 500 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "rating": { "type": "number" },
+        "userRatingCount": { "type": "integer" },
+        "priceLevel": { "type": "string", "maxLength": 40 },
+        "websiteUrl": { "type": "string", "maxLength": 1024 },
+        "sourceProvider": { "type": "string", "maxLength": 80 },
+        "fetchedAt": { "type": "string", "maxLength": 64 },
+        "savedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["placeId", "name", "address", "sourceProvider", "fetchedAt", "savedBy"]
+    },
+    "AppNotification": {
+      "title": "User Notification",
+      "description": "In-app notification entry targeting a specific user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "pattern": "^(announcement|chat|task|poll|trend|youtube)$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 500 },
+        "deepLink": { "type": "string", "maxLength": 256 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "recipientUid", "type", "title", "body", "read", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "Channel & App Settings",
+      "description": "Owner-only global settings for The Umami Ledger workspace.",
+      "type": "object",
+      "properties": {
+        "channelHandle": { "type": "string", "maxLength": 100 },
+        "channelUrl": { "type": "string", "maxLength": 512 },
+        "channelId": { "type": "string", "maxLength": 128 },
+        "youtubeConnected": { "type": "boolean" },
+        "defaultRegionCode": { "type": "string", "maxLength": 8 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["channelHandle", "channelUrl", "youtubeConnected", "updatedBy", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "Security & Admin Audit Log",
+      "description": "Append-only backend-written log for privileged actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetPath": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "actorUid", "action", "targetPath", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": "TeamMember",
+      "description": "Team member accounts, roles, and notification tokens."
+    },
+    "/invites/{inviteId}": {
+      "schema": "TeamInvite",
+      "description": "Owner-managed email allowlist invites."
+    },
+    "/announcements/{announcementId}": {
+      "schema": "Announcement",
+      "description": "Owner and Admin announcements."
+    },
+    "/chat_messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Real-time team group chat messages."
+    },
+    "/polls/{pollId}": {
+      "schema": "TeamPoll",
+      "description": "Team decision polls."
+    },
+    "/decisions/{decisionId}": {
+      "schema": "TeamDecision",
+      "description": "Finalized team decisions."
+    },
+    "/tasks/{taskId}": {
+      "schema": "TeamTask",
+      "description": "Shared tasks, shooting schedules, and editing schedules."
+    },
+    "/content_ideas/{ideaId}": {
+      "schema": "ContentIdea",
+      "description": "Shared food blogging content ideas with source attribution."
+    },
+    "/saved_locations/{placeId}": {
+      "schema": "SavedLocation",
+      "description": "Bookmarked cafes and restaurants from real discovery providers."
+    },
+    "/notifications/{notificationId}": {
+      "schema": "AppNotification",
+      "description": "Per-user in-app notification inbox."
+    },
+    "/settings/{docId}": {
+      "schema": "AppSettings",
+      "description": "Owner-controlled workspace settings (e.g. docId = channel)."
+    },
+    "/audit_logs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Append-only privileged action audit trail (server-written only)."
+    }
+  }
+}
