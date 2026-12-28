@@ -19,7 +19,7 @@ app.listen(config.port, () => {
       port: config.port,
       projectId: config.gcpProjectId,
       databaseId: config.firestoreDatabaseId,
-      phase: "phase-4-auth-rbac",
+      phase: "phase-5-discovery",
     })
   );
 });

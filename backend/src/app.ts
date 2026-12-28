@@ -5,12 +5,17 @@ import type { AppConfig } from "./config.js";
 import type { PrincipalLookup } from "./middleware/auth.js";
 import { createAdminRouter } from "./routes/admin.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createDiscoveryRouter } from "./routes/discovery.js";
 import { createHealthRouter } from "./routes/health.js";
 import type { AuthService, TeamStore } from "./services/authService.js";
+import { FoodTrendsService } from "./services/foodTrendsService.js";
+import { PlacesService } from "./services/placesService.js";
 
 export interface AppDependencies {
   authService: AuthService;
   teamStore: TeamStore & PrincipalLookup;
+  foodTrendsService?: FoodTrendsService;
+  placesService?: PlacesService;
 }
 
 export function createApp(config: AppConfig, deps?: AppDependencies) {
@@ -26,6 +31,18 @@ export function createApp(config: AppConfig, deps?: AppDependencies) {
   app.use(express.json({ limit: "256kb" }));
 
   app.use(createHealthRouter(config));
+
+  const extraFeeds = (process.env.FOOD_TRENDS_RSS_FEEDS ?? "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const foodTrends =
+    deps?.foodTrendsService ?? new FoodTrendsService(fetch, extraFeeds);
+  const places =
+    deps?.placesService ??
+    new PlacesService(process.env.GOOGLE_PLACES_API_KEY ?? "");
+
+  app.use(createDiscoveryRouter(foodTrends, places));
 
   if (deps) {
     app.use(createAuthRouter(deps.authService));

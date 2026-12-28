@@ -18,13 +18,11 @@ export function createHealthRouter(config: AppConfig): Router {
 
   router.get("/api/v1/status", (_req, res) => {
     res.json({
-      phase: "phase-4-auth-rbac",
+      phase: "phase-5-discovery",
       integrations: {
         foodTrends: {
-          available: config.capabilities.youtubeApiConfigured,
-          message: config.capabilities.youtubeApiConfigured
-            ? "Ready"
-            : "Data unavailable: live trend sources will be configured in Phase 5.",
+          available: true,
+          message: "Live food-only RSS feeds ready for Kolkata, Haroa, Bhangar, Basirhat, Rajarhat.",
         },
         nearbyPlaces: {
           available: config.capabilities.placesConfigured,
