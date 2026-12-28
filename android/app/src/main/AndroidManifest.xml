@@ -5,6 +5,8 @@
     <!-- Requested strictly at runtime when the user taps GPS Discovery -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Requested on demand on Android 13+ when enabling team alerts -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".YouTuberSathiApp"

@@ -18,7 +18,7 @@ export function createHealthRouter(config: AppConfig): Router {
 
   router.get("/api/v1/status", (_req, res) => {
     res.json({
-      phase: "phase-5-discovery",
+      phase: "phase-8-complete-backend",
       integrations: {
         foodTrends: {
           available: true,
