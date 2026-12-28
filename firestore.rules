@@ -1,0 +1,846 @@
+rules_version = '2';
+
+// =============================================================================
+// Cloud Firestore Security Rules — YouTuber Sathi (The Umami Ledger)
+// Database ID: youtuber-sathi-db (Firestore Enterprise Edition)
+//
+// Prototype security rules — review, test in emulator/audit, and verify
+// before deploying to production or broadening access.
+// =============================================================================
+//
+// Assumed Data Model (canonical blueprint: firebase-blueprint.json)
+// =============================================================================
+//
+// Collection: /users/{uid}
+// Document ID: Firebase Auth UID
+// Fields:
+//   - uid: string (required, 1..128, immutable, == docId)
+//   - email: string (required, valid email, max 254, immutable)
+//   - displayName: string (required, 1..100)
+//   - photoUrl: string (optional, empty string or valid https URL, max 1024)
+//   - role: string (required, enum: owner|admin|editor|videographer|researcher|member)
+//   - active: bool (required)
+//   - joinedAt: string (required, ISO 8601, max 64, immutable)
+//   - updatedAt: string (required, ISO 8601, max 64)
+// Note: Profile creation and ownership transfer are backend Admin SDK only.
+// Note: Push tokens live exclusively in /users/{uid}/private/tokens so other
+//       active team members can never read device registration tokens.
+//       Email is visible only to authenticated, verified, active team members
+//       (never unauthenticated or inactive accounts).
+//
+// Subcollection: /users/{uid}/private/{docId}
+// Document ID: 'tokens' (push notification device registration tokens)
+// Fields:
+//   - fcmTokens: list of strings (required, max 10 entries, each 10..512 chars)
+//   - updatedAt: string (required, ISO 8601, max 64)
+//
+// Collection: /invites/{inviteId}
+// Document ID: normalized lowercase email (inviteId == data.email on create)
+// Fields:
+//   - email: string (required, valid lowercase email, max 254, immutable)
+//   - role: string (required, enum: admin|editor|videographer|researcher|member — never 'owner')
+//   - invitedBy: string (required, 1..128, immutable, == owner UID)
+//   - status: string (required, enum: pending|accepted|revoked; client create='pending', 'accepted' is backend-only)
+//   - createdAt: string (required, ISO 8601, max 64, immutable)
+//
+// Collection: /announcements/{announcementId}
+// Document ID: announcementId
+// Fields:
+//   - id: string (required, 1..128, immutable, == docId)
+//   - title: string (required, 1..160)
+//   - body: string (required, 1..4000)
+//   - priority: string (required, enum: normal|important|urgent)
+//   - pinned: bool (required)
+//   - authorUid: string (required, 1..128, immutable, == creator UID)
+//   - authorName: string (required, 1..100, immutable, == user displayName on create)
+//   - createdAt: string (required, ISO 8601, max 64, immutable)
+//   - updatedAt: string (optional, ISO 8601, max 64)
+//
+// Collection: /chat_messages/{messageId}
+// Document ID: messageId
+// Fields:
+//   - id: string (required, 1..128, immutable, == docId)
+//   - roomId: string (required, 1..64, [a-zA-Z0-9_-]+)
+//   - senderUid: string (required, 1..128, immutable, == creator UID)
+//   - senderName: string (required, 1..100, == user displayName on create)
+//   - senderRole: string (optional, valid role; must equal memberRole() on create)
+//   - text: string (required, 1..4000)
+//   - messageType: string (required, enum: text|idea_share|poll_ref|task_ref|system; 'system' is backend-only)
+//   - readBy: list (optional, max 50, append-only own UID)
+//   - deleted: bool (required; false on create, one-way soft-delete to true)
+//   - createdAt: string (required, ISO 8601, max 64, immutable)
+//
+// Collection: /polls/{pollId}
+// Document ID: pollId
+// Fields:
+//   - id: string (required, 1..128, immutable, == docId)
+//   - question: string (required, 1..300; immutable once votes exist)
+//   - options: list of {id: string(1..64), label: string(1..120)} (required, 2..10 items; immutable once votes exist)
+//   - votes: map of uid -> optionId (optional, max 100 entries; must reference a valid option id)
+//   - status: string (required, enum: open|closed; create='open', one-way transition open -> closed)
+//   - createdBy: string (required, 1..128, immutable, == creator UID)
+//   - closesAt: string (optional, ISO 8601, max 64; immutable once votes exist)
+//   - createdAt: string (required, ISO 8601, max 64, immutable)
+//
+// Collection: /decisions/{decisionId}
+// Document ID: decisionId
+// Fields:
+//   - id: string (required, 1..128, immutable, == docId)
+//   - title: string (required, 1..200)
+//   - summary: string (required, 1..2000)
+//   - linkedPollId: string (optional, 0..128, immutable; must reference existing poll when non-empty)
+//   - decidedBy: string (required, 1..128, immutable, == creator UID)
+//   - decidedAt: string (required, ISO 8601, max 64, immutable)
+//
+// Collection: /tasks/{taskId}
+// Document ID: taskId
+// Fields:
+//   - id: string (required, 1..128, immutable, == docId)
+//   - title: string (required, 1..200)
+//   - description: string (optional, 0..3000)
+//   - category: string (required, enum: general|shooting|editing|research|publishing)
+//   - status: string (required, enum: todo|in_progress|in_review|done)
+//   - priority: string (required, enum: low|medium|high|urgent)
+//   - assigneeUid: string (required, 1..128; must reference an active member on create or reassignment)
+//   - createdBy: string (required, 1..128, immutable, == creator UID)
+//   - dueAt: string (optional, ISO 8601, max 64)
+//   - locationName: string (optional, 0..200)
+//   - createdAt: string (required, ISO 8601, max 64, immutable)
+//   - updatedAt: string (required, ISO 8601, max 64)
+//
+// Collection: /content_ideas/{ideaId}
+// Document ID: ideaId
+// Fields:
+//   - id: string (required, 1..128, immutable, == docId)
+//   - title: string (required, 1..200)
+//   - hook: string (optional, 0..500)
+//   - rationale: string (optional, 0..1500)
+//   - sourceType: string (required, enum: trend|place|ai_review|team)
+//   - sourceUrl: string (optional, valid https URL, max 1024)
+//   - sourceTimestamp: string (optional, ISO 8601, max 64)
+//   - status: string (required, enum: pitched|approved|scheduled|filmed|published|archived)
+//   - createdBy: string (required, 1..128, immutable, == creator UID)
+//   - createdAt: string (required, ISO 8601, max 64, immutable)
+//
+// Collection: /saved_locations/{placeId}
+// Document ID: placeId
+// Fields:
+//   - placeId: string (required, 1..256, immutable, == docId)
+//   - name: string (required, 1..200)
+//   - address: string (required, 1..500)
+//   - latitude: number (optional, -90..90)
+//   - longitude: number (optional, -180..180)
+//   - rating: number (optional, 0..5)
+//   - userRatingCount: int (optional, 0..100000000)
+//   - priceLevel: string (optional, 0..40)
+//   - websiteUrl: string (optional, valid https URL, max 1024)
+//   - sourceProvider: string (required, 1..80)
+//   - fetchedAt: string (required, ISO 8601, max 64)
+//   - savedBy: string (required, 1..128, immutable, == creator UID)
+//
+// Collection: /notifications/{notificationId}
+// Document ID: notificationId
+// Fields:
+//   - id: string (required, 1..128, immutable, == docId)
+//   - recipientUid: string (required, 1..128, immutable)
+//   - type: string (required, enum: announcement|chat|task|poll|trend|youtube)
+//   - title: string (required, 1..160)
+//   - body: string (required, 1..500)
+//   - deepLink: string (optional, safe single-slash path or custom scheme — no protocol-relative '//', max 256)
+//   - read: bool (required; one-way false -> true by recipient)
+//   - createdAt: string (required, ISO 8601, max 64, immutable)
+//
+// Collection: /settings/{docId}
+// Document ID: 'channel' (active-member read, owner-editable), 'ownership' (owner-only read, backend-only write)
+// Fields (channel):
+//   - channelHandle: string (required, 1..100)
+//   - channelUrl: string (required, valid https URL, max 512)
+//   - channelId: string (optional, 1..128)
+//   - youtubeConnected: bool (required; immutable from client — backend OAuth only)
+//   - defaultRegionCode: string (optional, ISO region code, max 8)
+//   - updatedBy: string (required, 1..128)
+//   - updatedAt: string (required, ISO 8601, max 64)
+//
+// Collection: /audit_logs/{logId}
+// Document ID: logId
+// Access: read by Owner only; write strictly denied (backend Admin SDK append-only).
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Authentication & RBAC Helper Functions
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasUserDoc() {
+      return exists(userDocPath());
+    }
+
+    function userDoc() {
+      return get(userDocPath());
+    }
+
+    // Safely checks exists() before reading userDoc().
+    function isActiveMember() {
+      return isSignedIn()
+        && hasUserDoc()
+        && userDoc().data.get('active', false) == true;
+    }
+
+    // Always call memberRole() only after isActiveMember() has verified hasUserDoc().
+    function memberRole() {
+      return userDoc().data.get('role', '');
+    }
+
+    function isOwner() {
+      return isActiveMember() && memberRole() == 'owner';
+    }
+
+    function isAdminOrOwner() {
+      return isActiveMember() && memberRole() in ['owner', 'admin'];
+    }
+
+    function isActiveUserUid(targetUid) {
+      let targetPath = /databases/$(database)/documents/users/$(targetUid);
+      return exists(targetPath)
+        && get(targetPath).data.get('active', false) == true;
+    }
+
+    // =========================================================================
+    // Generic Schema & Validation Helper Functions
+    // =========================================================================
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function onlyAffectedKeys(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidListBounded(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    function isValidRole(role) {
+      return role in ['owner', 'admin', 'editor', 'videographer', 'researcher', 'member'];
+    }
+
+    function isValidNonOwnerRole(role) {
+      return role in ['admin', 'editor', 'videographer', 'researcher', 'member'];
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 254
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidLowercaseEmail(email) {
+      return isValidEmail(email) && email == email.lower();
+    }
+
+    function isValidHttpsUrl(url, maxLen) {
+      return url is string
+        && url.size() >= 10
+        && url.size() <= maxLen
+        && url.matches("^https://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+$");
+    }
+
+    function isValidOptionalHttpsUrl(data, field, maxLen) {
+      return !(field in data) || isValidHttpsUrl(data[field], maxLen);
+    }
+
+    function isValidIsoDate(val) {
+      return val is string
+        && val.size() >= 19
+        && val.size() <= 64
+        && val.matches("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?$");
+    }
+
+    function isValidOptionalIsoDate(data, field) {
+      return !(field in data) || isValidIsoDate(data[field]);
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isValidDeepLink(link) {
+      return link is string
+        && link.size() >= 1
+        && link.size() <= 256
+        && link.matches("^(/|/[^/][a-zA-Z0-9_./?=&%-]*|youtubersathi://[^/][a-zA-Z0-9_./?=&%-]*)$");
+    }
+
+    function isValidTokenAt(tokens, idx) {
+      return tokens.size() <= idx
+        || (tokens[idx] is string
+            && tokens[idx].size() >= 10
+            && tokens[idx].size() <= 512);
+    }
+
+    function isValidTokenList(tokens) {
+      return isValidListBounded(tokens, 10)
+        && isValidTokenAt(tokens, 0)
+        && isValidTokenAt(tokens, 1)
+        && isValidTokenAt(tokens, 2)
+        && isValidTokenAt(tokens, 3)
+        && isValidTokenAt(tokens, 4)
+        && isValidTokenAt(tokens, 5)
+        && isValidTokenAt(tokens, 6)
+        && isValidTokenAt(tokens, 7)
+        && isValidTokenAt(tokens, 8)
+        && isValidTokenAt(tokens, 9);
+    }
+
+    // =========================================================================
+    // Domain Validators (called on BOTH create and update)
+    // =========================================================================
+
+    function isValidUser(data, docUid) {
+      return hasRequiredFields(data, ['uid', 'email', 'displayName', 'role', 'active', 'joinedAt', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['uid', 'email', 'displayName', 'photoUrl', 'role', 'active', 'joinedAt', 'updatedAt'])
+        && data.uid == docUid
+        && isValidString(data.uid, 1, 128)
+        && isValidEmail(data.email)
+        && isValidString(data.displayName, 1, 100)
+        && (!('photoUrl' in data) || data.photoUrl == '' || isValidHttpsUrl(data.photoUrl, 1024))
+        && isValidRole(data.role)
+        && data.active is bool
+        && isValidIsoDate(data.joinedAt)
+        && isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidPrivateTokensDoc(data, docId) {
+      return docId == 'tokens'
+        && hasRequiredFields(data, ['fcmTokens', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['fcmTokens', 'updatedAt'])
+        && isValidTokenList(data.fcmTokens)
+        && isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidInvite(data) {
+      return hasRequiredFields(data, ['email', 'role', 'invitedBy', 'status', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['email', 'role', 'invitedBy', 'status', 'createdAt'])
+        && isValidLowercaseEmail(data.email)
+        && isValidNonOwnerRole(data.role)
+        && isValidString(data.invitedBy, 1, 128)
+        && data.status in ['pending', 'accepted', 'revoked']
+        && isValidIsoDate(data.createdAt);
+    }
+
+    function isValidAnnouncement(data, docId) {
+      return hasRequiredFields(data, ['id', 'title', 'body', 'priority', 'pinned', 'authorUid', 'authorName', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['id', 'title', 'body', 'priority', 'pinned', 'authorUid', 'authorName', 'createdAt', 'updatedAt'])
+        && data.id == docId
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.body, 1, 4000)
+        && data.priority in ['normal', 'important', 'urgent']
+        && data.pinned is bool
+        && isValidString(data.authorUid, 1, 128)
+        && isValidString(data.authorName, 1, 100)
+        && isValidIsoDate(data.createdAt)
+        && isValidOptionalIsoDate(data, 'updatedAt');
+    }
+
+    function isValidChatMessage(data, docId) {
+      return hasRequiredFields(data, ['id', 'roomId', 'senderUid', 'senderName', 'text', 'messageType', 'deleted', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['id', 'roomId', 'senderUid', 'senderName', 'senderRole', 'text', 'messageType', 'readBy', 'deleted', 'createdAt'])
+        && data.id == docId
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.roomId, 1, 64)
+        && data.roomId.matches("^[a-zA-Z0-9_-]{1,64}$")
+        && isValidString(data.senderUid, 1, 128)
+        && isValidString(data.senderName, 1, 100)
+        && (!('senderRole' in data) || isValidRole(data.senderRole))
+        && isValidString(data.text, 1, 4000)
+        && data.messageType in ['text', 'idea_share', 'poll_ref', 'task_ref', 'system']
+        && (!('readBy' in data) || isValidListBounded(data.readBy, 50))
+        && data.deleted is bool
+        && isValidIsoDate(data.createdAt);
+    }
+
+    function isValidChatReadByCreate(data) {
+      return !('readBy' in data)
+        || (data.readBy is list
+            && (data.readBy.size() == 0
+                || (data.readBy.size() == 1 && data.readBy[0] == request.auth.uid)));
+    }
+
+    function isValidChatReadByAppend(oldList, newList) {
+      return oldList is list
+        && newList is list
+        && newList.size() == oldList.size() + 1
+        && newList.size() <= 50
+        && !(request.auth.uid in oldList)
+        && (request.auth.uid in newList)
+        && newList.hasAll(oldList);
+    }
+
+    function isValidPollOptionAt(options, idx) {
+      return options.size() <= idx
+        || (options[idx] is map
+            && hasRequiredFields(options[idx], ['id', 'label'])
+            && hasOnlyAllowedFields(options[idx], ['id', 'label'])
+            && isValidString(options[idx].id, 1, 64)
+            && isValidString(options[idx].label, 1, 120));
+    }
+
+    function isValidPollOptions(options) {
+      return options is list
+        && options.size() >= 2
+        && options.size() <= 10
+        && isValidPollOptionAt(options, 0)
+        && isValidPollOptionAt(options, 1)
+        && isValidPollOptionAt(options, 2)
+        && isValidPollOptionAt(options, 3)
+        && isValidPollOptionAt(options, 4)
+        && isValidPollOptionAt(options, 5)
+        && isValidPollOptionAt(options, 6)
+        && isValidPollOptionAt(options, 7)
+        && isValidPollOptionAt(options, 8)
+        && isValidPollOptionAt(options, 9);
+    }
+
+    function hasOptionId(options, idx, optionId) {
+      return options.size() > idx && options[idx].id == optionId;
+    }
+
+    function isValidOptionChoice(options, optionId) {
+      return isValidString(optionId, 1, 64)
+        && (hasOptionId(options, 0, optionId)
+            || hasOptionId(options, 1, optionId)
+            || hasOptionId(options, 2, optionId)
+            || hasOptionId(options, 3, optionId)
+            || hasOptionId(options, 4, optionId)
+            || hasOptionId(options, 5, optionId)
+            || hasOptionId(options, 6, optionId)
+            || hasOptionId(options, 7, optionId)
+            || hasOptionId(options, 8, optionId)
+            || hasOptionId(options, 9, optionId));
+    }
+
+    function isValidPoll(data, docId) {
+      return hasRequiredFields(data, ['id', 'question', 'options', 'status', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['id', 'question', 'options', 'votes', 'status', 'createdBy', 'closesAt', 'createdAt'])
+        && data.id == docId
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.question, 1, 300)
+        && isValidPollOptions(data.options)
+        && (!('votes' in data) || (data.votes is map && data.votes.size() <= 100))
+        && data.status in ['open', 'closed']
+        && isValidString(data.createdBy, 1, 128)
+        && isValidOptionalIsoDate(data, 'closesAt')
+        && isValidIsoDate(data.createdAt);
+    }
+
+    function isValidPollVoteUpdate(oldData, newData) {
+      let oldVotes = oldData.get('votes', {});
+      return oldData.status == 'open'
+        && onlyAffectedKeys(['votes'])
+        && ('votes' in newData)
+        && newData.votes is map
+        && newData.votes.size() <= 100
+        && newData.votes.diff(oldVotes).affectedKeys().hasOnly([request.auth.uid])
+        && (!(request.auth.uid in newData.votes)
+            || isValidOptionChoice(oldData.options, newData.votes[request.auth.uid]));
+    }
+
+    function isValidDecision(data, docId) {
+      return hasRequiredFields(data, ['id', 'title', 'summary', 'decidedBy', 'decidedAt'])
+        && hasOnlyAllowedFields(data, ['id', 'title', 'summary', 'linkedPollId', 'decidedBy', 'decidedAt'])
+        && data.id == docId
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.title, 1, 200)
+        && isValidString(data.summary, 1, 2000)
+        && isValidOptionalString(data, 'linkedPollId', 0, 128)
+        && isValidString(data.decidedBy, 1, 128)
+        && isValidIsoDate(data.decidedAt);
+    }
+
+    function isValidTask(data, docId) {
+      return hasRequiredFields(data, ['id', 'title', 'category', 'status', 'priority', 'assigneeUid', 'createdBy', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['id', 'title', 'description', 'category', 'status', 'priority', 'assigneeUid', 'createdBy', 'dueAt', 'locationName', 'createdAt', 'updatedAt'])
+        && data.id == docId
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.title, 1, 200)
+        && isValidOptionalString(data, 'description', 0, 3000)
+        && data.category in ['general', 'shooting', 'editing', 'research', 'publishing']
+        && data.status in ['todo', 'in_progress', 'in_review', 'done']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && isValidString(data.assigneeUid, 1, 128)
+        && isValidString(data.createdBy, 1, 128)
+        && isValidOptionalIsoDate(data, 'dueAt')
+        && isValidOptionalString(data, 'locationName', 0, 200)
+        && isValidIsoDate(data.createdAt)
+        && isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidContentIdea(data, docId) {
+      return hasRequiredFields(data, ['id', 'title', 'sourceType', 'status', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['id', 'title', 'hook', 'rationale', 'sourceType', 'sourceUrl', 'sourceTimestamp', 'status', 'createdBy', 'createdAt'])
+        && data.id == docId
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.title, 1, 200)
+        && isValidOptionalString(data, 'hook', 0, 500)
+        && isValidOptionalString(data, 'rationale', 0, 1500)
+        && data.sourceType in ['trend', 'place', 'ai_review', 'team']
+        && isValidOptionalHttpsUrl(data, 'sourceUrl', 1024)
+        && isValidOptionalIsoDate(data, 'sourceTimestamp')
+        && data.status in ['pitched', 'approved', 'scheduled', 'filmed', 'published', 'archived']
+        && isValidString(data.createdBy, 1, 128)
+        && isValidIsoDate(data.createdAt);
+    }
+
+    function isValidSavedLocation(data, docId) {
+      return hasRequiredFields(data, ['placeId', 'name', 'address', 'sourceProvider', 'fetchedAt', 'savedBy'])
+        && hasOnlyAllowedFields(data, ['placeId', 'name', 'address', 'latitude', 'longitude', 'rating', 'userRatingCount', 'priceLevel', 'websiteUrl', 'sourceProvider', 'fetchedAt', 'savedBy'])
+        && data.placeId == docId
+        && isValidString(data.placeId, 1, 256)
+        && isValidString(data.name, 1, 200)
+        && isValidString(data.address, 1, 500)
+        && (!('latitude' in data) || isValidNumberRange(data.latitude, -90, 90))
+        && (!('longitude' in data) || isValidNumberRange(data.longitude, -180, 180))
+        && (!('rating' in data) || isValidNumberRange(data.rating, 0, 5))
+        && (!('userRatingCount' in data) || (data.userRatingCount is int && data.userRatingCount >= 0 && data.userRatingCount <= 100000000))
+        && isValidOptionalString(data, 'priceLevel', 0, 40)
+        && isValidOptionalHttpsUrl(data, 'websiteUrl', 1024)
+        && isValidString(data.sourceProvider, 1, 80)
+        && isValidIsoDate(data.fetchedAt)
+        && isValidString(data.savedBy, 1, 128);
+    }
+
+    function isValidNotification(data, docId) {
+      return hasRequiredFields(data, ['id', 'recipientUid', 'type', 'title', 'body', 'read', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['id', 'recipientUid', 'type', 'title', 'body', 'deepLink', 'read', 'createdAt'])
+        && data.id == docId
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.recipientUid, 1, 128)
+        && data.type in ['announcement', 'chat', 'task', 'poll', 'trend', 'youtube']
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.body, 1, 500)
+        && (!('deepLink' in data) || isValidDeepLink(data.deepLink))
+        && data.read is bool
+        && isValidIsoDate(data.createdAt);
+    }
+
+    function isValidAppSettings(data) {
+      return hasRequiredFields(data, ['channelHandle', 'channelUrl', 'youtubeConnected', 'updatedBy', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['channelHandle', 'channelUrl', 'channelId', 'youtubeConnected', 'defaultRegionCode', 'updatedBy', 'updatedAt'])
+        && isValidString(data.channelHandle, 1, 100)
+        && isValidHttpsUrl(data.channelUrl, 512)
+        && isValidOptionalString(data, 'channelId', 1, 128)
+        && data.youtubeConnected is bool
+        && (!('defaultRegionCode' in data)
+            || (isValidString(data.defaultRegionCode, 2, 8)
+                && data.defaultRegionCode.matches("^[A-Z]{2,3}(-[A-Z0-9]{1,4})?$")))
+        && isValidString(data.updatedBy, 1, 128)
+        && isValidIsoDate(data.updatedAt);
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /users/{uid} {
+      // Signed-in verified users may read their own profile (even before activation);
+      // active team members may read/list team profiles. Never unauthenticated.
+      allow get: if (isSignedIn() && request.auth.uid == uid) || isActiveMember();
+      allow list: if isActiveMember();
+
+      // Only backend Admin SDK bootstraps owner or creates profiles from accepted invites.
+      allow create: if false;
+
+      // Self updates profile fields only (never uid/email/role/active/joinedAt).
+      // Owner manages role/active on OTHER members only (no self-demotion, no self-deactivation,
+      // and cannot mint a new 'owner' from the client — ownership transfer is backend-only).
+      allow update: if isValidUser(request.resource.data, uid)
+        && (
+          (isActiveMember()
+            && request.auth.uid == uid
+            && onlyAffectedKeys(['displayName', 'photoUrl', 'updatedAt']))
+          ||
+          (isOwner()
+            && request.auth.uid != uid
+            && onlyAffectedKeys(['role', 'active', 'updatedAt'])
+            && resource.data.role != 'owner'
+            && isValidNonOwnerRole(request.resource.data.role))
+        );
+
+      // Soft deactivate via active = false only.
+      allow delete: if false;
+
+      // Private per-user subcollection for FCM device tokens (never readable by other members).
+      match /private/{docId} {
+        allow read: if isSignedIn() && request.auth.uid == uid && docId == 'tokens';
+        allow create, update: if isActiveMember()
+          && request.auth.uid == uid
+          && isValidPrivateTokensDoc(request.resource.data, docId);
+        allow delete: if isSignedIn() && request.auth.uid == uid && docId == 'tokens';
+      }
+    }
+
+    match /invites/{inviteId} {
+      // Owner reads all invites; invited user may read only their own matching email invite.
+      allow read: if isOwner()
+        || (isSignedIn()
+            && resource != null
+            && 'email' in request.auth.token
+            && request.auth.token.email is string
+            && request.auth.token.email.size() > 0
+            && resource.data.email == request.auth.token.email.lower());
+
+      // Owner-only invite creation at invites/{normalizedEmail}; role can never be 'owner',
+      // and status must start 'pending'.
+      allow create: if isOwner()
+        && isValidInvite(request.resource.data)
+        && inviteId == request.resource.data.email
+        && request.resource.data.invitedBy == request.auth.uid
+        && request.resource.data.status == 'pending';
+
+      // Owner may modify role or toggle pending/revoked on unaccepted invites.
+      // Transition to 'accepted' is strictly backend Admin SDK only.
+      allow update: if isOwner()
+        && isValidInvite(request.resource.data)
+        && areImmutableFieldsUnchanged(['email', 'invitedBy', 'createdAt'])
+        && resource.data.status in ['pending', 'revoked']
+        && request.resource.data.status in ['pending', 'revoked'];
+
+      allow delete: if isOwner();
+    }
+
+    match /announcements/{announcementId} {
+      allow read: if isActiveMember();
+      allow create: if isAdminOrOwner()
+        && isValidAnnouncement(request.resource.data, announcementId)
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.authorName == userDoc().data.get('displayName', '');
+      allow update: if isAdminOrOwner()
+        && isValidAnnouncement(request.resource.data, announcementId)
+        && areImmutableFieldsUnchanged(['id', 'authorUid', 'authorName', 'createdAt']);
+      allow delete: if isOwner();
+    }
+
+    match /chat_messages/{messageId} {
+      allow read: if isActiveMember();
+
+      // Active members create non-system messages only with matching senderUid, senderName, and role.
+      allow create: if isActiveMember()
+        && isValidChatMessage(request.resource.data, messageId)
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.senderName == userDoc().data.get('displayName', '')
+        && request.resource.data.deleted == false
+        && request.resource.data.messageType in ['text', 'idea_share', 'poll_ref', 'task_ref']
+        && (!('senderRole' in request.resource.data) || request.resource.data.senderRole == memberRole())
+        && isValidChatReadByCreate(request.resource.data);
+
+      // Update allows only:
+      //  (a) one-way soft-delete by sender or Admin/Owner, OR
+      //  (b) append-only addition of the caller's own UID to readBy.
+      allow update: if isValidChatMessage(request.resource.data, messageId)
+        && (
+          ((isAdminOrOwner() || (isActiveMember() && resource.data.senderUid == request.auth.uid))
+            && onlyAffectedKeys(['deleted'])
+            && resource.data.deleted == false
+            && request.resource.data.deleted == true)
+          ||
+          (isActiveMember()
+            && onlyAffectedKeys(['readBy'])
+            && ('readBy' in request.resource.data)
+            && isValidChatReadByAppend(resource.data.get('readBy', []), request.resource.data.readBy))
+        );
+
+      // Soft-delete only for auditability.
+      allow delete: if false;
+    }
+
+    match /polls/{pollId} {
+      allow read: if isActiveMember();
+
+      allow create: if isAdminOrOwner()
+        && isValidPoll(request.resource.data, pollId)
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdBy == request.auth.uid
+        && (!('votes' in request.resource.data) || request.resource.data.votes.size() == 0);
+
+      // Admin/Owner updates metadata or closes an open poll (never tampers with votes,
+      // and locks question, options, and closesAt once votes exist). Active members
+      // may only update their own vote key on an open poll with a valid option id.
+      allow update: if isValidPoll(request.resource.data, pollId)
+        && (
+          (isAdminOrOwner()
+            && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt', 'votes'])
+            && resource.data.status == 'open'
+            && (resource.data.get('votes', {}).size() == 0
+                || areImmutableFieldsUnchanged(['question', 'options', 'closesAt'])))
+          ||
+          (isActiveMember()
+            && isValidPollVoteUpdate(resource.data, request.resource.data))
+        );
+
+      allow delete: if isOwner();
+    }
+
+    match /decisions/{decisionId} {
+      allow read: if isActiveMember();
+      allow create: if isAdminOrOwner()
+        && isValidDecision(request.resource.data, decisionId)
+        && request.resource.data.decidedBy == request.auth.uid
+        && (!('linkedPollId' in request.resource.data)
+            || request.resource.data.linkedPollId == ''
+            || exists(/databases/$(database)/documents/polls/$(request.resource.data.linkedPollId)));
+      allow update: if isAdminOrOwner()
+        && isValidDecision(request.resource.data, decisionId)
+        && areImmutableFieldsUnchanged(['id', 'decidedBy', 'decidedAt', 'linkedPollId']);
+      allow delete: if isOwner();
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isActiveMember();
+
+      allow create: if isAdminOrOwner()
+        && isValidTask(request.resource.data, taskId)
+        && request.resource.data.createdBy == request.auth.uid
+        && isActiveUserUid(request.resource.data.assigneeUid);
+
+      // Admin/Owner updates any mutable field (new assignee must be an active member);
+      // assignee may only update status and updatedAt.
+      allow update: if isValidTask(request.resource.data, taskId)
+        && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
+        && (
+          (isAdminOrOwner()
+            && (request.resource.data.assigneeUid == resource.data.assigneeUid
+                || isActiveUserUid(request.resource.data.assigneeUid)))
+          || (isActiveMember()
+              && resource.data.assigneeUid == request.auth.uid
+              && onlyAffectedKeys(['status', 'updatedAt'])
+              && request.resource.data.status in ['todo', 'in_progress', 'in_review', 'done'])
+        );
+
+      allow delete: if isAdminOrOwner();
+    }
+
+    match /content_ideas/{ideaId} {
+      allow read: if isActiveMember();
+
+      // Non-admin/owner creators pitch new ideas with status 'pitched'.
+      allow create: if isActiveMember()
+        && isValidContentIdea(request.resource.data, ideaId)
+        && request.resource.data.createdBy == request.auth.uid
+        && (isAdminOrOwner() || request.resource.data.status == 'pitched');
+
+      // Admin/Owner updates any mutable field; creator may edit content fields only
+      // while the idea is still 'pitched' (cannot tamper post-approval or self-approve status).
+      allow update: if isValidContentIdea(request.resource.data, ideaId)
+        && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
+        && (
+          isAdminOrOwner()
+          || (isActiveMember()
+              && resource.data.createdBy == request.auth.uid
+              && resource.data.status == 'pitched'
+              && areImmutableFieldsUnchanged(['status']))
+        );
+
+      allow delete: if isAdminOrOwner();
+    }
+
+    match /saved_locations/{placeId} {
+      allow read: if isActiveMember();
+      allow create: if isActiveMember()
+        && isValidSavedLocation(request.resource.data, placeId)
+        && request.resource.data.savedBy == request.auth.uid;
+      allow update: if isAdminOrOwner()
+        && isValidSavedLocation(request.resource.data, placeId)
+        && areImmutableFieldsUnchanged(['placeId', 'savedBy']);
+      allow delete: if isAdminOrOwner();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isActiveMember()
+        && resource.data.recipientUid == request.auth.uid;
+
+      // Created exclusively by backend Admin SDK.
+      allow create: if false;
+
+      // Recipient may only mark an unread notification as read.
+      allow update: if isActiveMember()
+        && resource.data.recipientUid == request.auth.uid
+        && isValidNotification(request.resource.data, notificationId)
+        && onlyAffectedKeys(['read'])
+        && resource.data.read == false
+        && request.resource.data.read == true;
+
+      allow delete: if isActiveMember()
+        && resource.data.recipientUid == request.auth.uid;
+    }
+
+    match /settings/ownership {
+      // Owner-only read and strictly backend-managed writes so ownership transfers
+      // are transactional and owner metadata is not exposed to non-owners.
+      allow read: if isOwner();
+      allow write: if false;
+    }
+
+    match /settings/{docId} {
+      // Only 'channel' is readable by all active members; all other settings docs require Owner.
+      allow read: if (isActiveMember() && docId == 'channel') || isOwner();
+
+      // Restrict client writes strictly to non-ownership workspace config ('channel').
+      // youtubeConnected is controlled exclusively by the backend OAuth callback.
+      allow create: if isOwner()
+        && docId == 'channel'
+        && isValidAppSettings(request.resource.data)
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.youtubeConnected == false;
+
+      allow update: if isOwner()
+        && docId == 'channel'
+        && isValidAppSettings(request.resource.data)
+        && request.resource.data.updatedBy == request.auth.uid
+        && areImmutableFieldsUnchanged(['youtubeConnected']);
+
+      allow delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if isOwner();
+      // Backend Admin SDK append-only.
+      allow write: if false;
+    }
+
+    // Default deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

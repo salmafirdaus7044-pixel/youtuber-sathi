@@ -35,10 +35,6 @@
           "type": "boolean",
           "description": "Whether member access is currently enabled"
         },
-        "fcmTokens": {
-          "type": "array",
-          "description": "Device registration tokens for push notifications (managed by owner user only)"
-        },
         "joinedAt": {
           "type": "string",
           "description": "ISO 8601 join timestamp",

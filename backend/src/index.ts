@@ -1,8 +1,15 @@
 import { loadConfig } from "./config.js";
 import { createApp } from "./app.js";
+import { getFirebaseDb } from "./firebase.js";
+import { AuthService } from "./services/authService.js";
+import { FirestoreTeamStore } from "./services/firestoreTeamStore.js";
 
 const config = loadConfig();
-const app = createApp(config);
+const db = getFirebaseDb(config);
+const teamStore = new FirestoreTeamStore(db);
+const authService = new AuthService(teamStore, config.ownerEmail);
+
+const app = createApp(config, { authService, teamStore });
 
 app.listen(config.port, () => {
   console.log(
@@ -12,6 +19,7 @@ app.listen(config.port, () => {
       port: config.port,
       projectId: config.gcpProjectId,
       databaseId: config.firestoreDatabaseId,
+      phase: "phase-4-auth-rbac",
     })
   );
 });

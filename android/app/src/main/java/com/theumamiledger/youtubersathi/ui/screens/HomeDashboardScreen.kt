@@ -12,13 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -75,7 +75,7 @@ fun HomeDashboardScreen(
                             onClick = { onOpenDiscover(DiscoverTab.TRENDS) },
                             label = { Text("Trends") },
                             leadingIcon = {
-                                Icon(Icons.Rounded.TrendingUp, contentDescription = null)
+                                Icon(Icons.AutoMirrored.Rounded.TrendingUp, contentDescription = null)
                             }
                         )
                     }
@@ -132,7 +132,7 @@ fun HomeDashboardScreen(
         // A. Today's Food Blogging Trends
         item {
             DashboardModuleCard(
-                icon = Icons.Rounded.TrendingUp,
+                icon = Icons.AutoMirrored.Rounded.TrendingUp,
                 title = "A. Today's Food Blogging Trends",
                 summary = "Food-only trending topics with source links, timestamps, and viewer-hook rationale.",
                 availability = DataAvailability.UNAVAILABLE,

@@ -5,8 +5,8 @@ import {
   hasPermission,
   isSuperAdmin,
   isValidRole,
-} from "../src/types/domain.ts";
-import { loadConfig } from "../src/config.ts";
+} from "../dist/types/domain.js";
+import { loadConfig } from "../dist/config.js";
 
 describe("RBAC permissions", () => {
   it("grants owner all super admin permissions", () => {
