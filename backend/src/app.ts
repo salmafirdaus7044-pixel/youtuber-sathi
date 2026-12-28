@@ -10,6 +10,7 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createDiscoveryRouter } from "./routes/discovery.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createNotificationsRouter } from "./routes/notifications.js";
+import { createTeamActivityRouter } from "./routes/teamActivity.js";
 import {
   createYouTubeRouter,
   type YouTubeCredentialStore,
@@ -89,6 +90,12 @@ export function createApp(config: AppConfig, deps?: AppDependencies) {
     if (deps.db) {
       app.use(
         createNotificationsRouter({
+          db: deps.db,
+          lookup: deps.teamStore,
+        })
+      );
+      app.use(
+        createTeamActivityRouter({
           db: deps.db,
           lookup: deps.teamStore,
         })

@@ -1,6 +1,5 @@
 package com.theumamiledger.youtubersathi.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,15 +11,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -43,7 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.theumamiledger.youtubersathi.core.data.FirestoreTeamRepository
+import com.theumamiledger.youtubersathi.core.data.PresenceManager
+import com.theumamiledger.youtubersathi.core.model.TeamMember
 import com.theumamiledger.youtubersathi.core.model.TeamTaskStatuses
+import com.theumamiledger.youtubersathi.core.ui.theme.GlassCard
 import com.theumamiledger.youtubersathi.ui.components.EvidencePolicyBanner
 import com.theumamiledger.youtubersathi.ui.components.HonestEmptyStateCard
 import com.theumamiledger.youtubersathi.ui.navigation.TeamTab
@@ -52,12 +54,15 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TeamScreen(
+    currentMember: TeamMember,
+    presenceManager: PresenceManager,
     selectedTab: TeamTab,
     onTabSelected: (TeamTab) -> Unit,
+    deepLinkedAlertId: String?,
+    onClearDeepLink: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val repo = remember { FirestoreTeamRepository() }
-    val signedIn = repo.isSignedIn
     val scope = rememberCoroutineScope()
 
     val announcements by repo.observeAnnouncements().collectAsState(initial = emptyList())
@@ -66,27 +71,21 @@ fun TeamScreen(
     val polls by repo.observePolls().collectAsState(initial = emptyList())
 
     var draftMessage by rememberSaveable { mutableStateOf("") }
+    var activeWorkTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var actionNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Text(
                 text = "Team Workspace",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
-            Text(
-                text = "Real-time Firestore collaboration · Database youtuber-sathi-db",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        item {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 TeamTab.entries.forEachIndexed { index, tab ->
                     SegmentedButton(
@@ -102,188 +101,233 @@ fun TeamScreen(
             }
         }
 
-        if (!signedIn) {
-            item {
-                EvidencePolicyBanner(
-                    text = "Sign in with an invited verified Google account to read/write live team chat, tasks, and polls protected by audited Firestore Security Rules (4/5)."
-                )
+        if (selectedTab == TeamTab.LIVE) {
+            TeamDashboardScreen(
+                currentMember = currentMember,
+                deepLinkedAlertId = deepLinkedAlertId,
+                onClearDeepLink = onClearDeepLink,
+                modifier = Modifier.weight(1f)
+            )
+            return@Column
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (!actionNotice.isNullOrBlank()) {
+                item { EvidencePolicyBanner(text = actionNotice!!) }
             }
-        }
 
-        if (!actionNotice.isNullOrBlank()) {
-            item { EvidencePolicyBanner(text = actionNotice!!) }
-        }
+            when (selectedTab) {
+                TeamTab.LIVE -> Unit
 
-        when (selectedTab) {
-            TeamTab.CHAT -> {
-                if (announcements.isEmpty()) {
-                    item {
-                        HonestEmptyStateCard(
-                            icon = Icons.Rounded.Campaign,
-                            title = "No Announcements",
-                            message = "Owner and Admin announcements sync live here once signed in."
-                        )
-                    }
-                } else {
-                    items(announcements, key = { it.id }) { ann ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(ann.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(ann.body, style = MaterialTheme.typography.bodySmall)
-                                Text("By ${ann.authorName} · ${ann.createdAt}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TeamTab.CHAT -> {
+                    if (announcements.isEmpty()) {
+                        item {
+                            HonestEmptyStateCard(
+                                icon = Icons.Rounded.Campaign,
+                                title = "No Announcements",
+                                message = "Main Admin & Team Leader broadcasts sync live here."
+                            )
+                        }
+                    } else {
+                        items(announcements, key = { it.id }) { ann ->
+                            GlassCard {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(ann.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(ann.body, style = MaterialTheme.typography.bodySmall)
+                                    Text("By ${ann.authorName} · ${ann.createdAt}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
-                }
 
-                item {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = draftMessage,
-                            onValueChange = { draftMessage = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            enabled = signedIn,
-                            label = { Text("Message team...") }
-                        )
-                        Button(
-                            enabled = signedIn && draftMessage.isNotBlank(),
-                            onClick = {
-                                val textToSend = draftMessage.trim()
-                                draftMessage = ""
-                                scope.launch {
-                                    try {
-                                        repo.sendChatMessage(
-                                            senderName = "Team Member",
-                                            senderRole = "member",
-                                            text = textToSend
-                                        )
-                                        actionNotice = null
-                                    } catch (e: Exception) {
-                                        actionNotice = "Could not send message: ${e.message}"
+                    item {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = draftMessage,
+                                onValueChange = { draftMessage = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                label = { Text("Message team...") }
+                            )
+                            Button(
+                                enabled = draftMessage.isNotBlank(),
+                                onClick = {
+                                    val textToSend = draftMessage.trim()
+                                    draftMessage = ""
+                                    scope.launch {
+                                        runCatching {
+                                            repo.sendChatMessage(
+                                                senderName = currentMember.displayName,
+                                                senderRole = currentMember.role.key,
+                                                text = textToSend
+                                            )
+                                        }.onFailure {
+                                            actionNotice = "Send failed: ${it.message}"
+                                        }
                                     }
                                 }
-                            }
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
-                        }
-                    }
-                }
-
-                if (chatMessages.isEmpty()) {
-                    item {
-                        HonestEmptyStateCard(
-                            icon = Icons.Rounded.Forum,
-                            title = "No Chat Messages Yet",
-                            message = "Messages with timestamps, read receipts, and soft-delete moderation appear live here."
-                        )
-                    }
-                } else {
-                    items(chatMessages, key = { it.id }) { msg ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("${msg.senderName} · ${msg.senderRole}", style = MaterialTheme.typography.labelLarge)
-                                Text(
-                                    text = if (msg.deleted) "[Message removed]" else msg.text,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (msg.deleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text("${msg.createdAt} · Read by ${msg.readBy.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
                             }
                         }
                     }
-                }
-            }
 
-            TeamTab.TASKS -> {
-                if (tasks.isEmpty()) {
-                    item {
-                        HonestEmptyStateCard(
-                            icon = Icons.Rounded.CheckCircle,
-                            title = "No Tasks or Schedules Yet",
-                            message = "Assigned shooting schedules, editing queues, and progress status sync live from Firestore."
-                        )
-                    }
-                } else {
-                    items(tasks, key = { it.id }) { task ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text("${task.category} · Priority: ${task.priority} · Due: ${task.dueAt.ifBlank { "TBD" }}", style = MaterialTheme.typography.labelSmall)
-                                if (task.description.isNotBlank()) {
-                                    Text(task.description, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    TeamTaskStatuses.ordered.forEach { st ->
-                                        FilterChip(
-                                            selected = task.status == st,
-                                            enabled = signedIn,
-                                            onClick = {
-                                                scope.launch {
-                                                    try {
-                                                        repo.updateTaskStatus(task.id, st)
-                                                    } catch (e: Exception) {
-                                                        actionNotice = "Status update denied: ${e.message}"
+                    if (chatMessages.isEmpty()) {
+                        item {
+                            HonestEmptyStateCard(
+                                icon = Icons.Rounded.Forum,
+                                title = "No Chat Messages Yet",
+                                message = "Send a message above to start real-time crew collaboration."
+                            )
+                        }
+                    } else {
+                        items(chatMessages, key = { it.id }) { msg ->
+                            GlassCard {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("${msg.senderName} · ${msg.senderRole}", style = MaterialTheme.typography.labelLarge)
+                                        if (!msg.deleted && (currentMember.role.canModerate || msg.senderUid == currentMember.uid)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        runCatching { repo.softDeleteMessage(msg.id) }
+                                                            .onFailure { actionNotice = "Remove failed: ${it.message}" }
                                                     }
                                                 }
-                                            },
-                                            label = { Text(TeamTaskStatuses.label(st)) }
-                                        )
+                                            ) { Text("Remove") }
+                                        }
+                                    }
+                                    Text(
+                                        text = if (msg.deleted) "[Message removed]" else msg.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (msg.deleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text("${msg.createdAt} · Read by ${msg.readBy.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TeamTab.TASKS -> {
+                    item {
+                        EvidencePolicyBanner(
+                            text = "Tap \"Start Task\" to explicitly mark your Live Presence as WORKING on that task. Merely keeping the app open shows ONLINE, not WORKING."
+                        )
+                    }
+
+                    if (tasks.isEmpty()) {
+                        item {
+                            HonestEmptyStateCard(
+                                icon = Icons.Rounded.CheckCircle,
+                                title = "No Tasks Assigned Yet",
+                                message = "Shooting schedules, editing queues, and task deadlines appear live here."
+                            )
+                        }
+                    } else {
+                        items(tasks, key = { it.id }) { task ->
+                            val isWorkingHere = activeWorkTaskId == task.id
+                            GlassCard {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("${task.category} · Priority: ${task.priority} · Due: ${task.dueAt.ifBlank { "TBD" }}", style = MaterialTheme.typography.labelSmall)
+                                    if (task.description.isNotBlank()) {
+                                        Text(task.description, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (isWorkingHere) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    activeWorkTaskId = null
+                                                    presenceManager.stopWorking()
+                                                    actionNotice = "Stopped task session. Status set back to Active Now."
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.Stop, contentDescription = null)
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Stop Working")
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = {
+                                                    activeWorkTaskId = task.id
+                                                    presenceManager.startWorkingOnTask(task.id, task.title)
+                                                    actionNotice = "Live Presence updated to WORKING on: ${task.title}"
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Start Task")
+                                            }
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TeamTaskStatuses.ordered.forEach { st ->
+                                            FilterChip(
+                                                selected = task.status == st,
+                                                onClick = {
+                                                    scope.launch {
+                                                        runCatching { repo.updateTaskStatus(task.id, st) }
+                                                            .onFailure { actionNotice = "Status update denied: ${it.message}" }
+                                                    }
+                                                },
+                                                label = { Text(TeamTaskStatuses.label(st)) }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            TeamTab.POLLS -> {
-                if (polls.isEmpty()) {
-                    item {
-                        HonestEmptyStateCard(
-                            icon = Icons.Rounded.Poll,
-                            title = "No Polls Yet",
-                            message = "Owner/Admin decision polls sync live here. Active members can cast votes directly."
-                        )
-                    }
-                } else {
-                    items(polls, key = { it.id }) { poll ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(poll.question, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text("Status: ${poll.status} · Total votes: ${poll.votes.size}", style = MaterialTheme.typography.labelSmall)
-                                poll.options.forEach { opt ->
-                                    OutlinedButton(
-                                        enabled = signedIn && poll.status == "open",
-                                        onClick = {
-                                            scope.launch {
-                                                try {
-                                                    repo.castPollVote(poll.id, opt.id)
-                                                } catch (e: Exception) {
-                                                    actionNotice = "Vote failed: ${e.message}"
+                TeamTab.POLLS -> {
+                    if (polls.isEmpty()) {
+                        item {
+                            HonestEmptyStateCard(
+                                icon = Icons.Rounded.Poll,
+                                title = "No Polls Yet",
+                                message = "Main Admin & Team Leader polls sync live here."
+                            )
+                        }
+                    } else {
+                        items(polls, key = { it.id }) { poll ->
+                            GlassCard {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(poll.question, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("Status: ${poll.status} · Total votes: ${poll.votes.size}", style = MaterialTheme.typography.labelSmall)
+                                    poll.options.forEach { opt ->
+                                        OutlinedButton(
+                                            enabled = poll.status == "open",
+                                            onClick = {
+                                                scope.launch {
+                                                    runCatching { repo.castPollVote(poll.id, opt.id) }
+                                                        .onFailure { actionNotice = "Vote failed: ${it.message}" }
                                                 }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("${opt.label} (${poll.countForOption(opt.id)})")
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("${opt.label} (${poll.countForOption(opt.id)})")
+                                        }
                                     }
                                 }
                             }

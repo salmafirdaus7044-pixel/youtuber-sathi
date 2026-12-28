@@ -63,7 +63,7 @@ export function createNotificationsRouter(opts: {
           .collection("private")
           .doc("tokens")
           .get();
-        const fcmList = tokenSnap.data()?.tokens;
+        const fcmList = tokenSnap.data()?.fcmTokens;
         if (Array.isArray(fcmList)) {
           for (const t of fcmList) {
             if (typeof t === "string" && t.length >= 10) tokens.push(t);

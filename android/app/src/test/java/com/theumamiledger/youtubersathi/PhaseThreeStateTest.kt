@@ -23,6 +23,6 @@ class PhaseThreeStateTest {
         assertEquals(5, routes.size)
         assertEquals(routes.size, routes.toSet().size)
         assertEquals(2, DiscoverTab.entries.size)
-        assertEquals(3, TeamTab.entries.size)
+        assertEquals(4, TeamTab.entries.size)
     }
 }

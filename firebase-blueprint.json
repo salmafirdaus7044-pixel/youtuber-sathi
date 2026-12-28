@@ -248,16 +248,82 @@
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "actorUid", "action", "targetPath", "createdAt"]
+    },
+    "MemberPresence": {
+      "title": "Real-Time Member Presence",
+      "description": "Live online/working/offline presence heartbeat. State 'working' requires an explicit active task session.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "state": { "type": "string", "pattern": "^(online|working|offline)$" },
+        "activeTaskId": { "type": "string", "maxLength": 128 },
+        "activeTaskTitle": { "type": "string", "maxLength": 200 },
+        "lastActiveAt": { "type": "string", "description": "Firestore Timestamp (server-enforced == request.time)", "maxLength": 64 },
+        "updatedAt": { "type": "string", "description": "Firestore Timestamp (server-enforced == request.time)", "maxLength": 64 }
+      },
+      "required": ["uid", "state", "lastActiveAt", "updatedAt"]
+    },
+    "ActivationAlert": {
+      "title": "Team Activation Alert",
+      "description": "Urgent alert triggered by Owner or Team Leader asking team members to become active.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "meetingTime": { "type": "string", "maxLength": 120 },
+        "locationName": { "type": "string", "maxLength": 200 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 100 },
+        "createdByRole": { "type": "string", "pattern": "^(owner|admin)$" },
+        "targetCount": { "type": "integer" },
+        "status": { "type": "string", "pattern": "^(active|closed)$" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "reason", "createdBy", "createdByName", "createdByRole", "targetCount", "status", "createdAt", "updatedAt"]
+    },
+    "ActivationRecipient": {
+      "title": "Activation Alert Recipient Receipt",
+      "description": "Tracks delivery, opened timestamp, and member response for a Team Activation Alert.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "deliveryStatus": { "type": "string", "pattern": "^(queued|sent|failed|no_token)$" },
+        "deliveryError": { "type": "string", "maxLength": 300 },
+        "openedAt": { "type": "string", "description": "Firestore Timestamp (server-enforced == request.time, immutable once set)", "maxLength": 64 },
+        "response": { "type": "string", "pattern": "^(pending|active_now|on_the_way|unavailable)$" },
+        "responseNote": { "type": "string", "maxLength": 300 },
+        "respondedAt": { "type": "string", "description": "Firestore Timestamp (server-enforced == request.time)", "maxLength": 64 },
+        "updatedAt": { "type": "string", "description": "Firestore Timestamp (server-enforced == request.time)", "maxLength": 64 }
+      },
+      "required": ["uid", "deliveryStatus", "response", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "Team Attendance Entry",
+      "description": "Daily check-in / check-out session for team attendance monitoring.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "checkInAt": { "type": "string", "description": "Firestore Timestamp (server-enforced == request.time on create)", "maxLength": 64 },
+        "checkOutAt": { "type": "string", "description": "Firestore Timestamp (server-enforced == request.time, >= checkInAt)", "maxLength": 64 },
+        "status": { "type": "string", "pattern": "^(checked_in|checked_out)$" },
+        "note": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "description": "Firestore Timestamp (server-enforced == request.time)", "maxLength": 64 }
+      },
+      "required": ["id", "uid", "dateKey", "checkInAt", "status", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{uid}": {
       "schema": "TeamMember",
-      "description": "Team member accounts, roles, and notification tokens."
+      "description": "Team member accounts and roles (FCM tokens stored privately in /users/{uid}/private/tokens)."
     },
     "/invites/{inviteId}": {
       "schema": "TeamInvite",
-      "description": "Owner-managed email allowlist invites."
+      "description": "Owner-managed email allowlist invites keyed by normalized lowercase email."
     },
     "/announcements/{announcementId}": {
       "schema": "Announcement",
@@ -290,6 +356,22 @@
     "/notifications/{notificationId}": {
       "schema": "AppNotification",
       "description": "Per-user in-app notification inbox."
+    },
+    "/presence/{uid}": {
+      "schema": "MemberPresence",
+      "description": "Real-time member presence (online / working / offline) and active task session."
+    },
+    "/activation_alerts/{alertId}": {
+      "schema": "ActivationAlert",
+      "description": "Owner/Team Leader urgent Team Activation Alerts."
+    },
+    "/activation_alerts/{alertId}/recipients/{uid}": {
+      "schema": "ActivationRecipient",
+      "description": "Per-member delivery, read/open, and response receipt for activation alerts."
+    },
+    "/attendance/{recordId}": {
+      "schema": "AttendanceRecord",
+      "description": "Daily check-in/check-out records for attendance monitoring."
     },
     "/settings/{docId}": {
       "schema": "AppSettings",

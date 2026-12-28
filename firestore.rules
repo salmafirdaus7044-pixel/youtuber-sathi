@@ -165,6 +165,49 @@ rules_version = '2';
 // Document ID: logId
 // Access: read by Owner only; write strictly denied (backend Admin SDK append-only).
 //
+// Collection: /presence/{uid}
+// Document ID: Firebase Auth UID (^[A-Za-z0-9_-]{1,128}$)
+// Fields:
+//   - uid: string (required, 1..128, immutable, == docId == auth.uid)
+//   - state: string (required, enum: online|working|offline)
+//   - activeTaskId: string (optional; required valid existing task ID when state == 'working', omitted/empty otherwise)
+//   - activeTaskTitle: string (optional, 0..200; omitted/empty when state != 'working')
+//   - lastActiveAt: timestamp (required, == request.time)
+//   - updatedAt: timestamp (required, == request.time)
+// Access: read by active members; create/update by own member; delete by Owner only.
+//
+// Collection: /activation_alerts/{alertId}
+// Document ID: alertId (^[A-Za-z0-9_-]{1,128}$)
+// Access: read by active members; create/update/delete strictly denied (backend Admin SDK only).
+//
+// Subcollection: /activation_alerts/{alertId}/recipients/{uid}
+// Document ID: Firebase Auth UID (^[A-Za-z0-9_-]{1,128}$)
+// Fields:
+//   - uid: string (required, 1..128, immutable, == docId)
+//   - deliveryStatus: string (required, enum: queued|sent|failed|no_token, immutable)
+//   - deliveryError: string (optional, 0..300, immutable)
+//   - openedAt: timestamp (optional; == request.time when newly set, immutable once set)
+//   - response: string (required, enum: pending|active_now|on_the_way|unavailable)
+//   - responseNote: string (optional, 0..300)
+//   - respondedAt: timestamp (optional; required and == request.time when response != 'pending')
+//   - updatedAt: timestamp (required, == request.time)
+// Access: read by recipient (resource.data.uid == auth.uid) or Admin/Owner;
+//         create/delete denied (backend Admin SDK only);
+//         update by recipient only while parent alert status == 'active'.
+//
+// Collection: /attendance/{recordId}
+// Document ID: {dateKey}_{uid}
+// Fields:
+//   - id: string (required, 1..160, immutable, == docId == dateKey + '_' + uid)
+//   - uid: string (required, 1..128, immutable, == auth.uid on create)
+//   - dateKey: string (required, YYYY-MM-DD, immutable)
+//   - checkInAt: timestamp (required, == request.time on create, immutable)
+//   - checkOutAt: timestamp (optional; required, == request.time, and >= checkInAt when status == 'checked_out')
+//   - status: string (required, enum: checked_in|checked_out; create='checked_in', locked once 'checked_out')
+//   - note: string (optional, 0..300; locked once 'checked_out')
+//   - updatedAt: timestamp (required, == request.time; locked once 'checked_out')
+// Access: read by own member or Admin/Owner; create/update by own member (while 'checked_in'); delete by Owner only.
+//
 // =============================================================================
 
 service cloud.firestore {
@@ -212,9 +255,9 @@ service cloud.firestore {
     }
 
     function isActiveUserUid(targetUid) {
-      let targetPath = /databases/$(database)/documents/users/$(targetUid);
-      return exists(targetPath)
-        && get(targetPath).data.get('active', false) == true;
+      return isValidPathSegment(targetUid)
+        && exists(/databases/$(database)/documents/users/$(targetUid))
+        && get(/databases/$(database)/documents/users/$(targetUid)).data.get('active', false) == true;
     }
 
     // =========================================================================
@@ -290,6 +333,16 @@ service cloud.firestore {
       return !(field in data) || isValidIsoDate(data[field]);
     }
 
+    function isValidPathSegment(val) {
+      return val is string && val.matches("^[A-Za-z0-9_-]{1,128}$");
+    }
+
+    function isValidDateKey(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
+    }
+
     function isValidNumberRange(val, minVal, maxVal) {
       return (val is int || val is float) && val >= minVal && val <= maxVal;
     }
@@ -305,7 +358,8 @@ service cloud.firestore {
       return tokens.size() <= idx
         || (tokens[idx] is string
             && tokens[idx].size() >= 10
-            && tokens[idx].size() <= 512);
+            && tokens[idx].size() <= 512
+            && tokens[idx].matches("^[!-~]{10,512}$"));
     }
 
     function isValidTokenList(tokens) {
@@ -483,7 +537,9 @@ service cloud.firestore {
         && isValidString(data.id, 1, 128)
         && isValidString(data.title, 1, 200)
         && isValidString(data.summary, 1, 2000)
-        && isValidOptionalString(data, 'linkedPollId', 0, 128)
+        && (!('linkedPollId' in data)
+            || data.linkedPollId == ''
+            || isValidPathSegment(data.linkedPollId))
         && isValidString(data.decidedBy, 1, 128)
         && isValidIsoDate(data.decidedAt);
     }
@@ -498,7 +554,7 @@ service cloud.firestore {
         && data.category in ['general', 'shooting', 'editing', 'research', 'publishing']
         && data.status in ['todo', 'in_progress', 'in_review', 'done']
         && data.priority in ['low', 'medium', 'high', 'urgent']
-        && isValidString(data.assigneeUid, 1, 128)
+        && isValidPathSegment(data.assigneeUid)
         && isValidString(data.createdBy, 1, 128)
         && isValidOptionalIsoDate(data, 'dueAt')
         && isValidOptionalString(data, 'locationName', 0, 200)
@@ -566,6 +622,67 @@ service cloud.firestore {
                 && data.defaultRegionCode.matches("^[A-Z]{2,3}(-[A-Z0-9]{1,4})?$")))
         && isValidString(data.updatedBy, 1, 128)
         && isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidPresence(data, docUid) {
+      return hasRequiredFields(data, ['uid', 'state', 'lastActiveAt', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['uid', 'state', 'activeTaskId', 'activeTaskTitle', 'lastActiveAt', 'updatedAt'])
+        && data.uid == docUid
+        && isValidPathSegment(data.uid)
+        && data.state in ['online', 'working', 'offline']
+        && (data.state != 'working'
+            || ('activeTaskId' in data
+                && isValidPathSegment(data.activeTaskId)
+                && exists(/databases/$(database)/documents/tasks/$(data.activeTaskId))))
+        && (data.state == 'working'
+            || ((!('activeTaskId' in data) || data.activeTaskId == '')
+                && (!('activeTaskTitle' in data) || data.activeTaskTitle == '')))
+        && isValidOptionalString(data, 'activeTaskTitle', 0, 200)
+        && data.lastActiveAt is timestamp
+        && data.lastActiveAt == request.time
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidActivationRecipient(data, docUid) {
+      return hasRequiredFields(data, ['uid', 'deliveryStatus', 'response', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['uid', 'deliveryStatus', 'deliveryError', 'openedAt', 'response', 'responseNote', 'respondedAt', 'updatedAt'])
+        && data.uid == docUid
+        && isValidPathSegment(data.uid)
+        && data.deliveryStatus in ['queued', 'sent', 'failed', 'no_token']
+        && isValidOptionalString(data, 'deliveryError', 0, 300)
+        && (!('openedAt' in data) || data.openedAt is timestamp)
+        && data.response in ['pending', 'active_now', 'on_the_way', 'unavailable']
+        && isValidOptionalString(data, 'responseNote', 0, 300)
+        && (!('respondedAt' in data) || data.respondedAt is timestamp)
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time
+        && (data.response == 'pending'
+            || ('respondedAt' in data
+                && data.respondedAt is timestamp
+                && data.respondedAt == request.time));
+    }
+
+    function isValidAttendance(data, recordId) {
+      return hasRequiredFields(data, ['id', 'uid', 'dateKey', 'checkInAt', 'status', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['id', 'uid', 'dateKey', 'checkInAt', 'checkOutAt', 'status', 'note', 'updatedAt'])
+        && data.id == recordId
+        && isValidString(data.id, 1, 160)
+        && isValidPathSegment(data.uid)
+        && isValidDateKey(data.dateKey)
+        && data.id == data.dateKey + '_' + data.uid
+        && data.checkInAt is timestamp
+        && (!('checkOutAt' in data) || data.checkOutAt is timestamp)
+        && data.status in ['checked_in', 'checked_out']
+        && (data.status != 'checked_out'
+            || ('checkOutAt' in data
+                && data.checkOutAt is timestamp
+                && data.checkOutAt == request.time))
+        && (data.status == 'checked_out'
+            || !('checkOutAt' in data))
+        && isValidOptionalString(data, 'note', 0, 300)
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
     }
 
     // =========================================================================
@@ -836,6 +953,102 @@ service cloud.firestore {
       allow read: if isOwner();
       // Backend Admin SDK append-only.
       allow write: if false;
+    }
+
+    match /presence/{uid} {
+      allow read: if isActiveMember();
+
+      // Members may write only their own presence document; 'working' requires an activeTaskId.
+      allow create: if isActiveMember()
+        && isValidPathSegment(uid)
+        && request.auth.uid == uid
+        && isValidPresence(request.resource.data, uid);
+
+      allow update: if isActiveMember()
+        && isValidPathSegment(uid)
+        && request.auth.uid == uid
+        && isValidPresence(request.resource.data, uid)
+        && areImmutableFieldsUnchanged(['uid']);
+
+      allow delete: if isOwner();
+    }
+
+    match /activation_alerts/{alertId} {
+      allow read: if isActiveMember();
+
+      // Created, updated (e.g., closed), and deleted exclusively by backend Admin SDK
+      // so FCM triggers and receipt tracking cannot be bypassed or spoofed from clients.
+      allow create, update, delete: if false;
+
+      match /recipients/{uid} {
+        // Privacy: ordinary members see only their own receipt; Owner & Admin monitor all.
+        // Uses resource.data.uid so Firestore query analyzer allows whereEqualTo('uid', auth.uid).
+        allow read: if isActiveMember()
+          && (resource.data.uid == request.auth.uid || isAdminOrOwner());
+
+        // Created and deleted exclusively by backend Admin SDK with real FCM deliveryStatus.
+        allow create, delete: if false;
+
+        // Recipient may acknowledge opening (immutable once set) and submit/update response only
+        // while the parent alert remains active. uid, deliveryStatus, and deliveryError are immutable.
+        allow update: if isActiveMember()
+          && isValidPathSegment(alertId)
+          && isValidPathSegment(uid)
+          && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/activation_alerts/$(alertId))
+          && get(/databases/$(database)/documents/activation_alerts/$(alertId)).data.get('status', '') == 'active'
+          && isValidActivationRecipient(request.resource.data, uid)
+          && onlyAffectedKeys(['openedAt', 'response', 'responseNote', 'respondedAt', 'updatedAt'])
+          && areImmutableFieldsUnchanged(['uid', 'deliveryStatus', 'deliveryError'])
+          && (!('openedAt' in resource.data)
+              || ('openedAt' in request.resource.data
+                  && request.resource.data.openedAt == resource.data.openedAt))
+          && ('openedAt' in resource.data
+              || !('openedAt' in request.resource.data)
+              || request.resource.data.openedAt == request.time)
+          && (resource.data.response == 'pending'
+              || request.resource.data.response != 'pending');
+      }
+    }
+
+    match /attendance/{recordId} {
+      // Privacy: ordinary members see only their own attendance; Owner & Admin monitor all.
+      // Split list/get so tx.get(ref) on an uncreated daily doc ({dateKey}_{auth.uid}) succeeds
+      // without dereferencing resource.data on null or leaking other members' existence.
+      // Note: client list queries for ordinary members must filter with where('uid', '==', auth.uid).
+      allow list: if isActiveMember()
+        && (resource.data.uid == request.auth.uid || isAdminOrOwner());
+
+      allow get: if isActiveMember()
+        && (
+          isAdminOrOwner()
+          || (resource != null && resource.data.uid == request.auth.uid)
+          || (
+            resource == null
+            && isValidPathSegment(request.auth.uid)
+            && recordId.size() == 11 + request.auth.uid.size()
+            && isValidDateKey(recordId[0:10])
+            && recordId[10:recordId.size()] == '_' + request.auth.uid
+          )
+        );
+
+      allow create: if isActiveMember()
+        && isValidAttendance(request.resource.data, recordId)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'checked_in'
+        && request.resource.data.checkInAt == request.time;
+
+      // Once checked out, attendance records are locked (note/updatedAt/checkOutAt immutable).
+      allow update: if isActiveMember()
+        && resource.data.uid == request.auth.uid
+        && resource.data.status == 'checked_in'
+        && isValidAttendance(request.resource.data, recordId)
+        && areImmutableFieldsUnchanged(['id', 'uid', 'dateKey', 'checkInAt'])
+        && (request.resource.data.status != 'checked_out'
+            || (resource.data.checkInAt is timestamp
+                && request.resource.data.checkOutAt >= resource.data.checkInAt));
+
+      allow delete: if isOwner();
     }
 
     // Default deny everything else.

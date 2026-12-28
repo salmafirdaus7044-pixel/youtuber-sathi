@@ -35,8 +35,8 @@ android {
         applicationId = "com.theumamiledger.youtubersathi"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.0-beta.1"
+        versionCode = 6
+        versionName = "1.1.0-rc.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -115,9 +115,12 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
 
+    implementation(libs.androidx.lifecycle.process)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth.ktx)
     implementation(libs.firebase.firestore.ktx)
+    implementation(libs.firebase.messaging.ktx)
+    implementation(libs.play.services.auth)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

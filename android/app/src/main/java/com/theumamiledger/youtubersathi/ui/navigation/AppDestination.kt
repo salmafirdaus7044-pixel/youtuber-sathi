@@ -32,6 +32,7 @@ enum class DiscoverTab(val label: String) {
 }
 
 enum class TeamTab(val label: String) {
+    LIVE("Live"),
     CHAT("Chat"),
     TASKS("Tasks"),
     POLLS("Polls")
