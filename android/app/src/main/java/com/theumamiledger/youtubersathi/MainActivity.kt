@@ -54,7 +54,9 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
 import com.theumamiledger.youtubersathi.core.config.AppConfig
@@ -64,6 +66,8 @@ import com.theumamiledger.youtubersathi.core.messaging.YouTuberSathiMessagingSer
 import com.theumamiledger.youtubersathi.core.model.AuthUiState
 import com.theumamiledger.youtubersathi.core.model.TeamMember
 import com.theumamiledger.youtubersathi.core.model.UserRole
+import com.theumamiledger.youtubersathi.core.network.AuthApiClient
+import com.theumamiledger.youtubersathi.core.network.AuthResolveResult
 import com.theumamiledger.youtubersathi.core.ui.theme.ThemeMode
 import com.theumamiledger.youtubersathi.core.ui.theme.UmamiGlassBackground
 import com.theumamiledger.youtubersathi.core.ui.theme.UmamiLedgerTheme
@@ -165,6 +169,8 @@ private fun YouTuberSathiAppShell(
     var showOnboarding by rememberSaveable { mutableStateOf(!prefs.isOnboardingComplete()) }
     var showOwnerAdmin by rememberSaveable { mutableStateOf(false) }
     var authState by remember { mutableStateOf<AuthUiState>(AuthUiState.SignedOut) }
+    var authInfoMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var showResendVerification by rememberSaveable { mutableStateOf(false) }
 
     suspend fun loadVerifiedMemberProfile(uid: String, email: String, name: String): TeamMember? {
         return runCatching {
@@ -188,30 +194,70 @@ private fun YouTuberSathiAppShell(
         }.getOrNull()
     }
 
-    // Resume existing Firebase session securely on app launch
-    LaunchedEffect(firebaseConfigured) {
-        if (!firebaseConfigured) return@LaunchedEffect
-        val user = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull() ?: return@LaunchedEffect
-        authState = AuthUiState.Loading
+    suspend fun resolveAndAuthorizeUser(user: FirebaseUser): Result<TeamMember> {
+        runCatching { user.reload().await() }
+        if (!user.isEmailVerified) {
+            showResendVerification = true
+            return Result.failure(
+                IllegalStateException("ইমেইল ভেরিফাই করা নেই। আপনার ইনবক্সের ভেরিফিকেশন লিঙ্কে ক্লিক করে আবার Sign In করুন।")
+            )
+        }
+        showResendVerification = false
+
+        val idToken = runCatching { user.getIdToken(false).await()?.token }.getOrNull()
+        if (AppConfig.isBackendConfigured && !idToken.isNullOrBlank()) {
+            when (val res = AuthApiClient.resolveMe(idToken)) {
+                is AuthResolveResult.Authorized -> return Result.success(res.member)
+                is AuthResolveResult.Denied -> {
+                    runCatching { FirebaseAuth.getInstance().signOut() }
+                    return Result.failure(IllegalStateException(res.message))
+                }
+                is AuthResolveResult.Unreachable -> {
+                    // Fallback to direct Firestore /users/{uid} lookup when backend is unreachable
+                }
+            }
+        }
+
         val member = loadVerifiedMemberProfile(
             user.uid,
             user.email ?: "",
             user.displayName ?: "Member"
         )
         if (member != null) {
-            authState = AuthUiState.Authenticated(member)
-            presenceManager.heartbeat()
-            runCatching {
-                FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-                    YouTuberSathiMessagingService.persistTokenIfSignedIn(context, token)
-                }
-            }
-        } else {
-            runCatching { FirebaseAuth.getInstance().signOut() }
-            authState = AuthUiState.Error(
-                "This Google account is not yet authorized in /users. Ask the Main Admin to invite your email."
-            )
+            return Result.success(member)
         }
+
+        runCatching { FirebaseAuth.getInstance().signOut() }
+        val msg = if (AppConfig.isBackendConfigured) {
+            "Access denied: this email has not been invited by the Main Admin."
+        } else {
+            "Access denied: your /users profile was not found in Firestore. Ask the Main Admin to add/invite your email or configure API_BASE_URL."
+        }
+        return Result.failure(IllegalStateException(msg))
+    }
+
+    fun onMemberAuthorized(member: TeamMember) {
+        authInfoMessage = null
+        showResendVerification = false
+        authState = AuthUiState.Authenticated(member)
+        presenceManager.heartbeat()
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                YouTuberSathiMessagingService.persistTokenIfSignedIn(context, token)
+            }
+        }
+    }
+
+    // Resume existing Firebase session securely on app launch
+    LaunchedEffect(firebaseConfigured) {
+        if (!firebaseConfigured) return@LaunchedEffect
+        val user = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull() ?: return@LaunchedEffect
+        authState = AuthUiState.Loading
+        resolveAndAuthorizeUser(user)
+            .onSuccess { onMemberAuthorized(it) }
+            .onFailure { err ->
+                authState = AuthUiState.Error(err.message ?: "Authentication failed.")
+            }
     }
 
     val googleSignInLauncher = rememberLauncherForActivityResult(
@@ -231,33 +277,20 @@ private fun YouTuberSathiAppShell(
             }
             scope.launch {
                 authState = AuthUiState.Loading
+                authInfoMessage = null
                 runCatching {
                     val cred = GoogleAuthProvider.getCredential(idToken, null)
                     val res = FirebaseAuth.getInstance().signInWithCredential(cred).await()
                     val user = res.user ?: error("Authentication failed.")
-                    if (!user.isEmailVerified) {
-                        FirebaseAuth.getInstance().signOut()
-                        error("A verified Google email address is required.")
-                    }
-                    val member = loadVerifiedMemberProfile(
-                        user.uid,
-                        user.email ?: "",
-                        user.displayName ?: "Member"
-                    ) ?: run {
-                        FirebaseAuth.getInstance().signOut()
-                        error("Access denied: this email has not been invited by the Main Admin.")
-                    }
-                    authState = AuthUiState.Authenticated(member)
-                    presenceManager.heartbeat()
-                    FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-                        YouTuberSathiMessagingService.persistTokenIfSignedIn(context, token)
-                    }
+                    resolveAndAuthorizeUser(user).getOrThrow()
+                }.onSuccess { member ->
+                    onMemberAuthorized(member)
                 }.onFailure { err ->
                     authState = AuthUiState.Error(err.message ?: "Sign-in failed.")
                 }
             }
         } catch (e: ApiException) {
-            authState = AuthUiState.Error("Google Sign-In failed (code ${e.statusCode}).")
+            authState = AuthUiState.Error("Google Sign-In failed (code ${e.statusCode}). Try Email & Password login above.")
         }
     }
 
@@ -280,7 +313,83 @@ private fun YouTuberSathiAppShell(
             googleOAuthClientPresent = webClientId.isNotBlank(),
             isLoading = authState is AuthUiState.Loading,
             errorMessage = (authState as? AuthUiState.Error)?.message,
+            infoMessage = authInfoMessage,
+            showResendVerification = showResendVerification,
+            onEmailSignInClick = { email, password ->
+                scope.launch {
+                    authState = AuthUiState.Loading
+                    authInfoMessage = null
+                    runCatching {
+                        val res = FirebaseAuth.getInstance()
+                            .signInWithEmailAndPassword(email, password)
+                            .await()
+                        val user = res.user ?: error("Authentication failed.")
+                        resolveAndAuthorizeUser(user).getOrThrow()
+                    }.onSuccess { member ->
+                        onMemberAuthorized(member)
+                    }.onFailure { err ->
+                        authState = AuthUiState.Error(err.message ?: "Email sign-in failed.")
+                    }
+                }
+            },
+            onEmailSignUpClick = { email, password, displayName ->
+                scope.launch {
+                    authState = AuthUiState.Loading
+                    authInfoMessage = null
+                    runCatching {
+                        val res = FirebaseAuth.getInstance()
+                            .createUserWithEmailAndPassword(email, password)
+                            .await()
+                        val user = res.user ?: error("Account creation failed.")
+                        if (displayName.isNotBlank()) {
+                            val profileUpdate = UserProfileChangeRequest.Builder()
+                                .setDisplayName(displayName)
+                                .build()
+                            runCatching { user.updateProfile(profileUpdate).await() }
+                        }
+                        user.sendEmailVerification().await()
+                        showResendVerification = true
+                    }.onSuccess {
+                        authState = AuthUiState.SignedOut
+                        authInfoMessage = "Verification email sent to $email. Please verify your email and then tap Sign In."
+                    }.onFailure { err ->
+                        authState = AuthUiState.Error(err.message ?: "Could not create account.")
+                    }
+                }
+            },
+            onPasswordResetClick = { email ->
+                scope.launch {
+                    authState = AuthUiState.Loading
+                    authInfoMessage = null
+                    runCatching {
+                        FirebaseAuth.getInstance().sendPasswordResetEmail(email).await()
+                    }.onSuccess {
+                        authState = AuthUiState.SignedOut
+                        authInfoMessage = "Password reset link sent to $email."
+                    }.onFailure { err ->
+                        authState = AuthUiState.Error(err.message ?: "Could not send password reset email.")
+                    }
+                }
+            },
+            onResendVerificationClick = {
+                scope.launch {
+                    val user = FirebaseAuth.getInstance().currentUser
+                    if (user == null) {
+                        authState = AuthUiState.Error("Please enter your email & password and tap Sign In first.")
+                        return@launch
+                    }
+                    runCatching {
+                        user.sendEmailVerification().await()
+                    }.onSuccess {
+                        authState = AuthUiState.SignedOut
+                        authInfoMessage = "Verification email re-sent to ${user.email}."
+                    }.onFailure { err ->
+                        authState = AuthUiState.Error(err.message ?: "Could not send verification email.")
+                    }
+                }
+            },
             onGoogleSignInClick = {
+                authInfoMessage = null
                 val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                     .requestIdToken(webClientId)
                     .requestEmail()
